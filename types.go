@@ -22,6 +22,7 @@ var (
 	ErrPermissionDenied     = errors.New("mqlite: permission denied")
 	ErrKeyConflict          = errors.New("mqlite: access key conflict")
 	ErrOutcomeUnknown       = errors.New("mqlite: outcome unknown")
+	ErrUnavailable          = errors.New("mqlite: temporarily unavailable")
 	ErrInvalidArgument      = errors.New("mqlite: invalid argument")
 	ErrNotFound             = errors.New("mqlite: not found")
 	ErrUnsupported          = errors.New("mqlite: operation unsupported by broker")
