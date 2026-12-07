@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Confirm received messages that need an initial lease check in one fenced
+  `RenewBatch` request before dispatching handlers, keeping the earliest
+  original watchdog and ordered single-message fallback on older brokers.
+- With auto-renew enabled, finish a healthy in-flight renewal before handoff and
+  continue renewing through the bounded 30-second Complete/Abandon confirmation
+  budget (up to fifteen seconds per settlement attempt), reporting exhausted
+  transient confirmation as `ErrOutcomeUnknown` while retaining the last cause.
+- Use a valid `X-Mqlite-Server-Elapsed-Ms` response header to exclude broker
+  processing from lease clock uncertainty while retaining the full RPC duration
+  for renewal scheduling and request budgets.
+
 ## v0.1.2 — 2026-11-17
 
 Published with maintainer-approved bounded qualification. The planned 24/48-hour
