@@ -886,3 +886,37 @@ type errorReader struct {
 }
 
 func (r errorReader) Read([]byte) (int, error) { return 0, r.err }
+
+func TestRemoteUnavailableAndDeleteOutcomeUnknown(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"code":"unavailable","message":"remote write admission queue full"}`))
+	}))
+	defer srv.Close()
+
+	client, err := Open(ctx, srv.URL)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := client.SendOne(ctx, "q", OutMessage{Body: []byte("x")}); !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrOutcomeUnknown) {
+		t.Fatalf("SendOne error = %v, want ErrUnavailable (not ErrOutcomeUnknown)", err)
+	} else {
+		var httpErr *HTTPError
+		if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("SendOne HTTPError = %v, want 503", err)
+		}
+	}
+	if _, err := client.Receive(ctx, "q"); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Receive error = %v, want ErrUnavailable", err)
+	}
+	// Destructive deletes MUST retain 5xx -> ErrOutcomeUnknown.
+	if err := client.DeleteQueue(ctx, "q"); !errors.Is(err, ErrOutcomeUnknown) || errors.Is(err, ErrUnavailable) {
+		t.Fatalf("DeleteQueue 503 error = %v, want ErrOutcomeUnknown (not ErrUnavailable)", err)
+	}
+	if err := client.DeleteSubscription(ctx, "t", "s"); !errors.Is(err, ErrOutcomeUnknown) || errors.Is(err, ErrUnavailable) {
+		t.Fatalf("DeleteSubscription 503 error = %v, want ErrOutcomeUnknown (not ErrUnavailable)", err)
+	}
+}

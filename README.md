@@ -288,6 +288,9 @@ first replay, followed by equal-jitter exponential delays (500ms base,
 three-second generated cap). HTTP 429 and 503 may raise any individual delay
 through `Retry-After`, up to 60 seconds; a raised delay is reported before the
 wait. Hints never change the attempt ID, and cancellation interrupts the wait.
+Confirmed broker backpressure or draining (`HTTP 503` with `code: "unavailable"`)
+maps to `ErrUnavailable` for ordinary RPCs (destructive queue/subscription
+deletion retains `ErrOutcomeUnknown` for every HTTP 5xx).
 
 `Receiver.Run` always uses Peek-Lock and replays an identical Complete or
 Abandon request for up to five seconds after a retryable failure. A process

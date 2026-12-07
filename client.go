@@ -539,6 +539,8 @@ func mapError(statusCode int, body wire.ErrorBody) error {
 		target = ErrKeyConflict
 	case "outcome_unknown":
 		target = ErrOutcomeUnknown
+	case "unavailable":
+		target = ErrUnavailable
 	default:
 		if body.Code == "" {
 			return fmt.Errorf("mqlite: request failed: HTTP %d", statusCode)
