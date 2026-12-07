@@ -2529,12 +2529,14 @@ func TestReceiverConfirmsMeasuredHighRTTLeaseBeforeDispatch(t *testing.T) {
 	source := &deadlineLeaseSource{fakeReceiveSource: base}
 	source.renewLeaseFn = func(ctx context.Context, _ *Message) (time.Time, error) {
 		call := atomic.AddInt32(&renewCalls, 1)
+		wait := 400 * time.Millisecond
 		if call > 1 {
-			// Healthy follow-up renewal returns cleanly during settlement handoff
-			// instead of hanging until its lease watchdog expires.
-			return time.Now().Add(600 * time.Millisecond), nil
+			// Healthy follow-up renewal during normal settlement handoff: long
+			// enough that the synchronous handler has already closed stopHandlingRenew
+			// (preventing a zero-delay hot-spin) while well within the 590ms watchdog.
+			wait = 100 * time.Millisecond
 		}
-		timer := time.NewTimer(400 * time.Millisecond)
+		timer := time.NewTimer(wait)
 		defer timer.Stop()
 		select {
 		case <-ctx.Done():
