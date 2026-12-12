@@ -2566,6 +2566,54 @@ func TestReceiverConfirmsMeasuredHighRTTLeaseBeforeDispatch(t *testing.T) {
 	}
 }
 
+// A healthy, instantly-returning renewal of a realistic (1s, the broker's
+// minimum explicit lock duration) lease must be paced at a fraction of the lease
+// instead of being re-issued back to back. Each renewal is a write on the
+// broker's single remote writer, so a request storm here would amplify load
+// exactly when a slow handler needs the lease most.
+func TestReceiverRenewalCadenceIsPacedForHealthyShortLease(t *testing.T) {
+	const (
+		lease   = time.Second
+		runtime = 1500 * time.Millisecond
+	)
+	base := &fakeReceiveSource{}
+	message := base.message(61)
+	message.localLeaseDeadline = time.Now().Add(lease)
+	message.LockedUntil = message.localLeaseDeadline
+	message.leaseResponseRTT = 20 * time.Millisecond
+	message.leaseClockResolution = time.Millisecond
+	var renewCalls int32
+	source := &deadlineLeaseSource{fakeReceiveSource: base}
+	source.renewLeaseFn = func(context.Context, *Message) (time.Time, error) {
+		atomic.AddInt32(&renewCalls, 1)
+		return time.Now().Add(lease), nil
+	}
+	receiver := newReceiver(source, "jobs", []ReceiverOption{
+		WithAutoRenew(),
+		WithErrorHandler(func(err error) { t.Errorf("unexpected receiver error: %v", err) }),
+	})
+	receiver.process(context.Background(), message, func(ctx context.Context, _ *Message) error {
+		select {
+		case <-time.After(runtime):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}, func(error) { t.Error("healthy renewal must not fail the receiver") })
+
+	got := atomic.LoadInt32(&renewCalls)
+	// Renewal fires near one third of the lease (about 330ms), so a 1.5s handler
+	// needs roughly 4-6 calls including the handoff. Anything near the tens means
+	// the loop is no longer paced by the lease.
+	if got < 2 || got > 12 {
+		t.Fatalf("renew calls = %d over %v with a %v lease, want a paced 2..12", got, runtime, lease)
+	}
+	settles := base.settleSnapshot()
+	if len(settles) != 1 || settles[0].op != "complete" {
+		t.Fatalf("settlements = %+v, want exactly one completion", settles)
+	}
+}
+
 func TestReceiverFailsClosedInsteadOfHotLoopingOnPathologicalExactLease(t *testing.T) {
 	tests := []struct {
 		name      string

@@ -93,7 +93,11 @@ Abandon based on the handler result. `WithConcurrency(C)` limits simultaneous
 handler calls. After a handler returns, its terminal settlement may overlap the
 next claim wave; total handler-plus-settlement work is bounded at
 `C + effective prefetch` (at most `2C`, and `2C` by default), while each Receive
-still claims no more messages than reserved handler slots. Auto-renew schedules
+still claims no more messages than reserved handler slots. Against a remote
+Turso/libSQL broker, keep `C` (and therefore the effective prefetch) at 16 or
+below: the broker claims up to 16 messages per Receive in one round trip, and
+larger batches take a slower multi-round-trip path that can consume part of a
+short lock before the response returns. Auto-renew schedules
 from the delivery's remaining lease. It uses the deadline-bearing batch renewal
 route when the broker supports it and permanently falls back to legacy
 single-message renewal otherwise. Transient renewal failures are retried with
