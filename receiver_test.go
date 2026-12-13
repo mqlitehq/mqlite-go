@@ -2566,6 +2566,140 @@ func TestReceiverConfirmsMeasuredHighRTTLeaseBeforeDispatch(t *testing.T) {
 	}
 }
 
+// A healthy, instantly-returning renewal of a realistic (1s, the broker's
+// minimum explicit lock duration) lease must be paced at a fraction of the lease
+// instead of being re-issued back to back. Each renewal is a write on the
+// broker's single remote writer, so a request storm here would amplify load
+// exactly when a slow handler needs the lease most.
+func TestReceiverRenewalCadenceIsPacedForHealthyShortLease(t *testing.T) {
+	const (
+		lease   = time.Second
+		runtime = 1500 * time.Millisecond
+	)
+	base := &fakeReceiveSource{}
+	message := base.message(61)
+	message.localLeaseDeadline = time.Now().Add(lease)
+	message.LockedUntil = message.localLeaseDeadline
+	message.leaseResponseRTT = 20 * time.Millisecond
+	message.leaseClockResolution = time.Millisecond
+	var renewCalls int32
+	source := &deadlineLeaseSource{fakeReceiveSource: base}
+	source.renewLeaseFn = func(context.Context, *Message) (time.Time, error) {
+		atomic.AddInt32(&renewCalls, 1)
+		return time.Now().Add(lease), nil
+	}
+	receiver := newReceiver(source, "jobs", []ReceiverOption{
+		WithAutoRenew(),
+		WithErrorHandler(func(err error) { t.Errorf("unexpected receiver error: %v", err) }),
+	})
+	receiver.process(context.Background(), message, func(ctx context.Context, _ *Message) error {
+		select {
+		case <-time.After(runtime):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}, func(error) { t.Error("healthy renewal must not fail the receiver") })
+
+	got := atomic.LoadInt32(&renewCalls)
+	// Renewal fires near one third of the lease (about 330ms), so a 1.5s handler
+	// needs roughly 4-6 calls including the handoff. Anything near the tens means
+	// the loop is no longer paced by the lease.
+	if got < 2 || got > 12 {
+		t.Fatalf("renew calls = %d over %v with a %v lease, want a paced 2..12", got, runtime, lease)
+	}
+	settles := base.settleSnapshot()
+	if len(settles) != 1 || settles[0].op != "complete" {
+		t.Fatalf("settlements = %+v, want exactly one completion", settles)
+	}
+}
+
+// Under a realistic 1.5s lease and a measured high-RTT jitter spike (~760ms),
+// remaining lease drops below 2*RTT+headroom so autoRenewInterval returns 0.
+// Because real HTTP transports measure actual RPC duration as responseRTT, the
+// loop stays self-throttled at <= 1/RTT during the spike and immediately
+// returns to paced ~1/3-lease cadence once RTT recovers (instead of staying
+// stuck at delay==0).
+func TestReceiverRenewalCadenceBoundsHighRTTJitterAndRecovers(t *testing.T) {
+	const (
+		lease       = 1500 * time.Millisecond
+		spikeRemain = 1100 * time.Millisecond
+		spikeRTT    = 760 * time.Millisecond
+		calmRTT     = 15 * time.Millisecond
+		runtime     = 3000 * time.Millisecond
+	)
+	base := &fakeReceiveSource{}
+	message := base.message(62)
+	message.localLeaseDeadline = time.Now().Add(lease)
+	message.LockedUntil = message.localLeaseDeadline
+	message.leaseResponseRTT = calmRTT
+	message.leaseClockResolution = time.Millisecond
+	var callsMu sync.Mutex
+	var starts []time.Time
+	var ends []time.Time
+	source := &deadlineLeaseSource{fakeReceiveSource: base}
+	source.renewalLeaseFn = func(ctx context.Context, _ *Message) (renewalLease, error) {
+		started := time.Now()
+		callsMu.Lock()
+		call := len(starts) + 1
+		starts = append(starts, started)
+		callsMu.Unlock()
+		wait := calmRTT
+		if call <= 2 {
+			wait = spikeRTT
+		}
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return renewalLease{}, ctx.Err()
+		case <-timer.C:
+		}
+		finished := time.Now()
+		callsMu.Lock()
+		ends = append(ends, finished)
+		callsMu.Unlock()
+		deadline := started.Add(lease)
+		if call <= 2 {
+			deadline = finished.Add(spikeRemain)
+		}
+		return renewalLease{
+			deadline:        deadline,
+			responseRTT:     finished.Sub(started),
+			clockResolution: time.Millisecond,
+		}, nil
+	}
+	receiver := newReceiver(source, "jobs", []ReceiverOption{
+		WithAutoRenew(),
+		WithErrorHandler(func(err error) { t.Errorf("unexpected receiver error: %v", err) }),
+	})
+	receiver.process(context.Background(), message, func(ctx context.Context, _ *Message) error {
+		select {
+		case <-time.After(runtime):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}, func(error) { t.Error("jitter recovery renewal must not fail the receiver") })
+
+	callsMu.Lock()
+	gotStarts := append([]time.Time(nil), starts...)
+	gotEnds := append([]time.Time(nil), ends...)
+	callsMu.Unlock()
+	if len(gotStarts) < 4 || len(gotStarts) > 8 {
+		t.Fatalf("renew calls = %d over %v across 760ms spike + 15ms recovery, want bounded 4..8", len(gotStarts), runtime)
+	}
+	if len(gotEnds) >= 3 && len(gotStarts) >= 4 {
+		if gap := gotStarts[3].Sub(gotEnds[2]); gap < 200*time.Millisecond {
+			t.Fatalf("post-recovery renewal gap = %v after calm 15ms call, want paced >= 200ms", gap)
+		}
+	}
+	settles := base.settleSnapshot()
+	if len(settles) != 1 || settles[0].op != "complete" {
+		t.Fatalf("settlements = %+v, want exactly one completion", settles)
+	}
+}
+
 func TestReceiverFailsClosedInsteadOfHotLoopingOnPathologicalExactLease(t *testing.T) {
 	tests := []struct {
 		name      string

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Export `ErrUnavailable` and map HTTP `503` with `code: "unavailable"` to it for
+  ordinary RPCs. It means the broker confirmed the request did not commit
+  (write backpressure, confirmed pre-COMMIT contention, or graceful drain), so a
+  retry with backoff is safe; honor `Retry-After`. It is distinct from
+  `ErrOutcomeUnknown` (`503 outcome_unknown`), where the write may have committed
+  and must be reconciled with `MessageID` dedup or an idempotent business key
+  instead of being resent blindly. Destructive queue and subscription deletion
+  keeps `ErrOutcomeUnknown` for every HTTP 5xx. Callers that treated every
+  `503` alike should review their retry policy.
 - Confirm received messages that need an initial lease check in one fenced
   `RenewBatch` request before dispatching handlers, keeping the earliest
   original watchdog and ordered single-message fallback on older brokers.
