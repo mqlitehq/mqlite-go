@@ -29,9 +29,12 @@ type Message struct {
 	s         settler
 
 	// localLeaseDeadline is derived from broker response time and uses Go's
-	// monotonic clock. It is intentionally private: LockedUntil preserves the exact
-	// wire value while the managed receiver gets a skew-resistant schedule.
+	// monotonic clock (conservative lower bound charging network uncertainty).
+	// localLeaseUpperBound is derived strictly from the broker timestamp lower
+	// bound (zero when no broker clock header was observed); once passed, the
+	// broker lease is provably expired regardless of client clock skew.
 	localLeaseDeadline    time.Time
+	localLeaseUpperBound  time.Time
 	leaseResponseRTT      time.Duration
 	leaseClockResolution  time.Duration
 	leaseClockUnavailable bool

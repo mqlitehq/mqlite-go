@@ -19,7 +19,9 @@ when the application only talks to a broker over HTTP and a low Go floor matters
 The current published release is
 [v0.1.2](https://github.com/mqlitehq/mqlite-go/releases/tag/v0.1.2).
 Use its [tagged documentation](https://github.com/mqlitehq/mqlite-go/tree/v0.1.2/docs)
-for the exact release snapshot; `main` may include later documentation corrections.
+for the exact release snapshot; `main` includes unreleased additions noted
+below (such as `ErrUnavailable` and per-member expired-lease isolation in
+`Receiver`) that are **not** present in `v0.1.2`.
 
 ```sh
 go get github.com/mqlitehq/mqlite-go@v0.1.2
@@ -311,9 +313,12 @@ first replay, followed by equal-jitter exponential delays (500ms base,
 three-second generated cap). HTTP 429 and 503 may raise any individual delay
 through `Retry-After`, up to 60 seconds; a raised delay is reported before the
 wait. Hints never change the attempt ID, and cancellation interrupts the wait.
-Confirmed broker backpressure or draining (`HTTP 503` with `code: "unavailable"`)
-maps to `ErrUnavailable` for ordinary RPCs (destructive queue/subscription
-deletion retains `ErrOutcomeUnknown` for every HTTP 5xx).
+On **`main` (unreleased; not present in `v0.1.2`)**, confirmed broker
+backpressure or draining (`HTTP 503` with `code: "unavailable"`) maps to
+`ErrUnavailable` for ordinary RPCs (destructive queue/subscription deletion
+retains `ErrOutcomeUnknown` for every HTTP 5xx), and `Receiver.Run` isolates
+provably-expired or short-deadline batch members individually so they are never
+dispatched and cannot poison still-valid siblings in the same batch.
 
 `Receiver.Run` always uses Peek-Lock and replays an identical Complete or
 Abandon request within a 30-second confirmation budget, with fifteen seconds per

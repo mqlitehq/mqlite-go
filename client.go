@@ -89,6 +89,7 @@ type Client struct {
 
 type serverClockObservation struct {
 	localAt     time.Time
+	serverLower time.Time
 	serverUpper time.Time
 	responseRTT time.Duration
 	resolution  time.Duration
@@ -481,6 +482,7 @@ func observeServerTime(header http.Header, started, received time.Time) (serverC
 	}
 	return serverClockObservation{
 		localAt:     received,
+		serverLower: serverTime,
 		serverUpper: serverTime.Add(resolution).Add(uncertainty),
 		responseRTT: roundTrip,
 		resolution:  resolution,
@@ -523,6 +525,27 @@ func (observation serverClockObservation) localLeaseDeadline(remote time.Time) (
 		return time.Time{}, false
 	}
 	remaining := remote.Sub(observation.serverUpper.Add(age))
+	return now.Add(remaining), true
+}
+
+// localLeaseUpperBound translates a broker wall-clock deadline onto the local
+// monotonic timeline using only the broker timestamp lower bound plus local
+// monotonic age since receipt (charging zero return-leg uncertainty). Once this
+// instant has passed, broker_now >= remote holds regardless of client clock
+// skew or long-poll wait duration.
+func (observation serverClockObservation) localLeaseUpperBound(remote time.Time) (time.Time, bool) {
+	if remote.IsZero() {
+		return time.Time{}, false
+	}
+	if observation.localAt.IsZero() || observation.serverLower.IsZero() {
+		return time.Time{}, false
+	}
+	now := time.Now()
+	age := now.Sub(observation.localAt)
+	if age < 0 {
+		return time.Time{}, false
+	}
+	remaining := remote.Sub(observation.serverLower.Add(age))
 	return now.Add(remaining), true
 }
 

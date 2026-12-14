@@ -512,9 +512,15 @@ func (r *Receiver) Run(ctx context.Context, handler func(context.Context, *Messa
 
 		valid := messages[:0]
 		unusable := 0
+		expired := 0
+		now := time.Now()
 		for _, message := range messages {
 			if message == nil || message.LockedUntil.IsZero() {
 				unusable++
+				continue
+			}
+			if messageLeaseDefinitelyExpired(message, now) {
+				expired++
 				continue
 			}
 			valid = append(valid, message)
@@ -522,6 +528,9 @@ func (r *Receiver) Run(ctx context.Context, handler func(context.Context, *Messa
 		messages = valid
 		if unusable > 0 {
 			r.notify(fmt.Errorf("%w: broker returned %d unusable message leases", ErrLockLost, unusable))
+		}
+		for i := 0; i < expired; i++ {
+			r.notify(fmt.Errorf("%w: delivery lease already expired before dispatch", ErrLockLost))
 		}
 		if runCtx.Err() != nil {
 			releaseWorkerPairs(handlerSlots, totalSlots, reserved)
@@ -570,12 +579,22 @@ func initialMessageLease(message *Message) (time.Time, time.Duration, renewalLea
 	return deadline, length, lease, initialDeadline
 }
 
+func messageLeaseDefinitelyExpired(message *Message, now time.Time) bool {
+	return message != nil && !message.localLeaseUpperBound.IsZero() && !message.localLeaseUpperBound.After(now)
+}
+
 // prepareInitialRenewals collapses only the confirmations needed before user
-// dispatch. Background renewals and the handling/settlement handoff are unchanged.
+// dispatch. Background renewals and the handling/settlement handoff are
+// unchanged. Each member keeps its own absolute watchdog so one already-expired
+// or short-deadline sibling cannot cancel or poison still-valid batch members:
+// already-past-watchdog items fail closed immediately without joining the RPC,
+// the batch RPC uses the latest remaining member watchdog, and each member's
+// result is fenced against its own original watchdog upon completion.
 func (r *Receiver) prepareInitialRenewals(ctx context.Context, messages []*Message, force bool) ([]*initialRenewalPlan, error) {
 	plans := make([]*initialRenewalPlan, len(messages))
-	var selected []*Message
-	var indexes []int
+	now := time.Now()
+	var liveSelected []*Message
+	var liveIndexes []int
 	pointers := make(map[*Message]bool)
 	sequences := make(map[int64]bool)
 	for i, message := range messages {
@@ -591,13 +610,19 @@ func (r *Receiver) prepareInitialRenewals(ctx context.Context, messages []*Messa
 		attemptCtx, cancel := r.initialRenewalAttemptContext(ctx, trustedDeadline)
 		deadline, _ := attemptCtx.Deadline()
 		cancel()
-		plans[i] = &initialRenewalPlan{attemptDeadline: deadline}
-		selected = append(selected, message)
-		indexes = append(indexes, i)
+		plan := &initialRenewalPlan{attemptDeadline: deadline}
+		plans[i] = plan
+		if !deadline.After(now) {
+			plan.result = &initialRenewalResult{attemptErr: context.DeadlineExceeded}
+			continue
+		}
+		liveSelected = append(liveSelected, message)
+		liveIndexes = append(liveIndexes, i)
 	}
-	if len(selected) < 2 {
-		// Preserve the existing single-message path and its watchdog timing.
-		for _, i := range indexes {
+	if len(liveSelected) < 2 {
+		// Preserve the existing single-message path and its watchdog timing for
+		// the lone live member while keeping fail-closed results for expired items.
+		for _, i := range liveIndexes {
 			plans[i] = nil
 		}
 		return plans, nil
@@ -605,15 +630,16 @@ func (r *Receiver) prepareInitialRenewals(ctx context.Context, messages []*Messa
 	r.renewCapabilityMu.Lock()
 	unsupported := r.renewBatchUnsupported
 	r.renewCapabilityMu.Unlock()
-	if source, ok := r.src.(initialBatchRenewer); ok && !unsupported && len(selected) <= MaxRenewBatch {
-		deadline := plans[indexes[0]].attemptDeadline
-		for _, i := range indexes[1:] {
-			if plans[i].attemptDeadline.Before(deadline) {
-				deadline = plans[i].attemptDeadline
+	if source, ok := r.src.(initialBatchRenewer); ok && !unsupported && len(liveSelected) <= MaxRenewBatch {
+		latest := plans[liveIndexes[0]].attemptDeadline
+		for _, i := range liveIndexes[1:] {
+			if plans[i].attemptDeadline.After(latest) {
+				latest = plans[i].attemptDeadline
 			}
 		}
-		attemptCtx, cancel := context.WithDeadline(ctx, deadline)
-		results, err := callInitialBatch(attemptCtx, source, r.queue, selected)
+		attemptCtx, cancel := context.WithDeadline(ctx, latest)
+		results, err := callInitialBatch(attemptCtx, source, r.queue, liveSelected)
+		completedAt := time.Now()
 		attemptErr := attemptCtx.Err()
 		cancel()
 		if ctx.Err() != nil {
@@ -627,14 +653,18 @@ func (r *Receiver) prepareInitialRenewals(ctx context.Context, messages []*Messa
 			if err != nil && !retryableRenewError(err) && permanentReceiverError(err) {
 				return plans, err
 			}
-			if err == nil && len(results) != len(selected) {
-				err = fmt.Errorf("mqlite: initial renewal returned %d results for %d messages", len(results), len(selected))
+			if err == nil && len(results) != len(liveSelected) {
+				err = fmt.Errorf("mqlite: initial renewal returned %d results for %d messages", len(results), len(liveSelected))
 			}
-			for n, i := range indexes {
-				result := initialRenewalResult{err: err, attemptErr: attemptErr}
+			for n, i := range liveIndexes {
+				itemAttemptErr := attemptErr
+				if itemAttemptErr == nil && !plans[i].attemptDeadline.After(completedAt) {
+					itemAttemptErr = context.DeadlineExceeded
+				}
+				result := initialRenewalResult{err: err, attemptErr: itemAttemptErr}
 				if err == nil {
 					result = results[n]
-					result.attemptErr = attemptErr
+					result.attemptErr = itemAttemptErr
 				}
 				if result.err != nil && !retryableRenewError(result.err) && permanentReceiverError(result.err) {
 					return plans, result.err
@@ -646,11 +676,11 @@ func (r *Receiver) prepareInitialRenewals(ctx context.Context, messages []*Messa
 	}
 	// Unsupported/custom sources retain the old per-item protocol. Stable
 	// deadline ordering spends each original watchdog while waiting its turn.
-	sort.SliceStable(indexes, func(i, j int) bool {
-		return plans[indexes[i]].attemptDeadline.Before(plans[indexes[j]].attemptDeadline)
+	sort.SliceStable(liveIndexes, func(i, j int) bool {
+		return plans[liveIndexes[i]].attemptDeadline.Before(plans[liveIndexes[j]].attemptDeadline)
 	})
 	var previous <-chan struct{}
-	for _, i := range indexes {
+	for _, i := range liveIndexes {
 		plans[i].previous = previous
 		plans[i].done = make(chan struct{})
 		previous = plans[i].done
@@ -720,6 +750,7 @@ func (r *Receiver) processWithHandlerRelease(ctx context.Context, message *Messa
 	if leaseLength <= 0 {
 		leaseLength = 0
 	}
+	initialConfirmed := false
 	if forceInitialRenewal || (r.cfg.autoRenew && needsInitialLeaseConfirmation(lease, leaseLength)) || (plan != nil && plan.result != nil) {
 		if ctx.Err() != nil {
 			return
@@ -799,8 +830,13 @@ func (r *Receiver) processWithHandlerRelease(ctx context.Context, message *Messa
 			deadline = time.Time{}
 			leaseLength = 0
 		}
+		initialConfirmed = true
 	}
 	plan.release()
+	if !initialConfirmed && messageLeaseDefinitelyExpired(message, time.Now()) {
+		r.loseLease(cancelHandler, fmt.Errorf("%w: delivery lease already expired before dispatch", ErrLockLost))
+		return
+	}
 	if r.cfg.autoRenew {
 		if ctx.Err() != nil {
 			return
