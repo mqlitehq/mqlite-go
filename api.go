@@ -26,6 +26,7 @@ func outToWire(message OutMessage) wire.Message {
 func (c *Client) wireToMessage(queue string, message wire.Message, observation serverClockObservation) *Message {
 	lockedUntil := timeFromEpochMilliseconds(message.LockedUntilMs)
 	localLeaseDeadline, observedClock := observation.localLeaseDeadline(lockedUntil)
+	localLeaseUpperBound, _ := observation.localLeaseUpperBound(lockedUntil)
 	return &Message{
 		SequenceNumber:        message.SeqNumber,
 		Body:                  message.Body,
@@ -45,6 +46,7 @@ func (c *Client) wireToMessage(queue string, message wire.Message, observation s
 		lockToken:             message.LockToken,
 		s:                     c,
 		localLeaseDeadline:    localLeaseDeadline,
+		localLeaseUpperBound:  localLeaseUpperBound,
 		leaseResponseRTT:      observation.responseRTT,
 		leaseClockResolution:  observation.resolution,
 		leaseClockUnavailable: !lockedUntil.IsZero() && !observedClock,
