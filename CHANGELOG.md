@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.1.3 — Unreleased
+
+Release candidate in progress on `main` (not yet tagged or published; the
+current published release remains `v0.1.2`). Preserves the Go 1.13 source floor
+and standard-library-only runtime dependency contract.
+
 - Export `ErrUnavailable` and map HTTP `503` with `code: "unavailable"` to it for
   ordinary RPCs. It means the broker confirmed the request did not commit
   (write backpressure, confirmed pre-COMMIT contention, or graceful drain), so a
@@ -14,6 +20,10 @@
 - Confirm received messages that need an initial lease check in one fenced
   `RenewBatch` request before dispatching handlers, keeping the earliest
   original watchdog and ordered single-message fallback on older brokers.
+- Isolate expired and short-deadline batch members in `Receiver` so an expired
+  or near-expiry delivery is skipped individually (letting the broker's lease
+  reaper reclaim it safely) without discarding or aborting healthy sibling
+  deliveries in the same batch.
 - With auto-renew enabled, finish a healthy in-flight renewal before handoff and
   continue renewing through the bounded 30-second Complete/Abandon confirmation
   budget (up to fifteen seconds per settlement attempt), reporting exhausted

@@ -19,9 +19,10 @@ when the application only talks to a broker over HTTP and a low Go floor matters
 The current published release is
 [v0.1.2](https://github.com/mqlitehq/mqlite-go/releases/tag/v0.1.2).
 Use its [tagged documentation](https://github.com/mqlitehq/mqlite-go/tree/v0.1.2/docs)
-for the exact release snapshot; `main` includes unreleased additions noted
-below (such as `ErrUnavailable` and per-member expired-lease isolation in
-`Receiver`) that are **not** present in `v0.1.2`.
+for the exact published release snapshot; `main` is preparing the unreleased
+`v0.1.3` candidate (see [CHANGELOG.md](CHANGELOG.md)), which adds
+`ErrUnavailable`, fenced initial `RenewBatch` checks, and per-member
+expired-lease isolation in `Receiver` that are **not** present in `v0.1.2`.
 
 ```sh
 go get github.com/mqlitehq/mqlite-go@v0.1.2
