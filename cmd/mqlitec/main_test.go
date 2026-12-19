@@ -50,7 +50,7 @@ func TestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if output != "mqlitec 0.1.2\n" {
+	if output != "mqlitec 0.1.3\n" {
 		t.Fatalf("output = %q", output)
 	}
 }
