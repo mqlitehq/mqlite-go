@@ -16,22 +16,25 @@ when the application only talks to a broker over HTTP and a low Go floor matters
 
 ## Install
 
-The current published release is
-[v0.1.2](https://github.com/mqlitehq/mqlite-go/releases/tag/v0.1.2).
-Use its [tagged documentation](https://github.com/mqlitehq/mqlite-go/tree/v0.1.2/docs)
-for the exact published release snapshot; `main` is preparing the unreleased
-`v0.1.3` candidate (see [CHANGELOG.md](CHANGELOG.md)), which adds
-`ErrUnavailable`, fenced initial `RenewBatch` checks, and per-member
-expired-lease isolation in `Receiver` that are **not** present in `v0.1.2`.
+This source prepares
+[v0.1.3](https://github.com/mqlitehq/mqlite-go/releases/tag/v0.1.3).
+Confirm the tag and assets on
+[Releases](https://github.com/mqlitehq/mqlite-go/releases) before installing.
+Use the [v0.1.3 tagged documentation](https://github.com/mqlitehq/mqlite-go/tree/v0.1.3/docs)
+once tagged, or the
+[v0.1.2 tagged documentation](https://github.com/mqlitehq/mqlite-go/tree/v0.1.2/docs)
+for an installed v0.1.2 release (see [CHANGELOG.md](CHANGELOG.md) for v0.1.3
+additions including `ErrUnavailable`, fenced initial `RenewBatch` checks, and
+per-member expired-lease isolation in `Receiver`).
 
 ```sh
-go get github.com/mqlitehq/mqlite-go@v0.1.2
+go get github.com/mqlitehq/mqlite-go@v0.1.3
 ```
 
 For CLI archives, checksums and a repeatable version-pinned installation, see
 [post-release verification](docs/releasing.md#verify-the-published-release).
-The release notes disclose the maintainer-approved bounded qualification and
-the incomplete 24/48-hour and eight-window plan.
+Consult the [v0.1.3 release notes](https://github.com/mqlitehq/mqlite-go/releases/tag/v0.1.3)
+for the completed qualification scope and verification boundaries.
 
 The module declares `go 1.13` and is tested with Go 1.13.15, Go 1.18.10, and
 current stable. Go 1.13 itself is end-of-life: this is a source compatibility
@@ -314,7 +317,7 @@ first replay, followed by equal-jitter exponential delays (500ms base,
 three-second generated cap). HTTP 429 and 503 may raise any individual delay
 through `Retry-After`, up to 60 seconds; a raised delay is reported before the
 wait. Hints never change the attempt ID, and cancellation interrupts the wait.
-On **`main` (unreleased; not present in `v0.1.2`)**, confirmed broker
+In v0.1.3+ (not present in v0.1.2), confirmed broker
 backpressure or draining (`HTTP 503` with `code: "unavailable"`) maps to
 `ErrUnavailable` for ordinary RPCs (destructive queue/subscription deletion
 retains `ErrOutcomeUnknown` for every HTTP 5xx), and `Receiver.Run` isolates

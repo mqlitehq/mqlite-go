@@ -5,9 +5,9 @@ discovers the same tag; no separate package upload exists.
 
 Do not infer server-enforced immutability from an annotated tag or a workflow
 step name. [GitHub immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
-are a separate repository setting. The published v0.1.2 release is not marked
-immutable by GitHub; the project policy still forbids moving published tags or
-replacing published assets.
+are a separate repository setting. Published releases (such as v0.1.2 and
+v0.1.3) are not marked immutable by GitHub; the project policy still forbids
+moving published tags or replacing published assets.
 
 ## Before tagging
 
@@ -43,18 +43,19 @@ proxy so pkg.go.dev and downstream users can discover the tag.
 
 ## Verify the published release
 
-The current client release is
-[v0.1.2](https://github.com/mqlitehq/mqlite-go/releases/tag/v0.1.2).
-Download the archive for your OS/architecture and `SHA256SUMS` from that page,
-check its SHA256 against the named checksum entry, then run `mqlitec version`.
-The reported version must be `0.1.2`.
+Confirm that
+[v0.1.3](https://github.com/mqlitehq/mqlite-go/releases/tag/v0.1.3) is
+published on [Releases](https://github.com/mqlitehq/mqlite-go/releases), then
+download the archive for your OS/architecture and `SHA256SUMS` from that page,
+check its SHA256 against the named checksum entry, and run `mqlitec version`.
+The reported version must be `0.1.3`.
 
 To build the same published version with a supported current Go toolchain:
 
 ```sh
-go install github.com/mqlitehq/mqlite-go/cmd/mqlitec@v0.1.2
+go install github.com/mqlitehq/mqlite-go/cmd/mqlitec@v0.1.3
 mqlitec version
-go list -m -json github.com/mqlitehq/mqlite-go@v0.1.2
+go list -m -json github.com/mqlitehq/mqlite-go@v0.1.3
 ```
 
 Use the installed binary from `GOBIN`, or `$(go env GOPATH)/bin` when `GOBIN`
@@ -78,8 +79,8 @@ successful auto-settlement. Use a disposable broker/queue for this check and
 account for its messages before deleting it. Token scopes and the output-before-
 settlement boundary remain as documented in [the CLI reference](cli.md).
 
-The v0.1.2 release notes disclose the maintainer-approved bounded verification.
-The planned 24/48-hour acceptance and eight spaced Turso windows were not
-completed; these install and round-trip checks do not turn that plan into a pass.
+Consult the [v0.1.3 release notes](https://github.com/mqlitehq/mqlite-go/releases/tag/v0.1.3)
+for the completed qualification scope and verification boundaries; these
+install and round-trip checks do not replace sustained-load qualification.
 
 Never move or reuse a published tag. Correct a bad release with a new patch.
