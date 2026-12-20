@@ -2,11 +2,13 @@
 
 ## Unreleased
 
-## v0.1.3 — Unreleased
+## v0.1.3 — 2026-12-20
 
-Release candidate in progress on `main` (not yet tagged or published; the
-current published release remains `v0.1.2`). Preserves the Go 1.13 source floor
-and standard-library-only runtime dependency contract.
+Release target on `main`. Confirm the tag, archives, `SHA256SUMS`, and
+completed qualification record on
+[GitHub Releases](https://github.com/mqlitehq/mqlite-go/releases/tag/v0.1.3)
+before installing. Preserves the Go 1.13 source floor and standard-library-only
+runtime dependency contract.
 
 - Export `ErrUnavailable` and map HTTP `503` with `code: "unavailable"` to it for
   ordinary RPCs. It means the broker confirmed the request did not commit
